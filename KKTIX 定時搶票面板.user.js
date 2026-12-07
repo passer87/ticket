@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         KKTIX 定時搶票面板
 // @namespace    local.kktix.timed
-// @version      3.9
+// @version      4.0
 // @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、預填同行者姓名(預設4張)、三階段接力自動勾選同意並下一步
 // @match        https://kktix.com/*
 // @match        https://*.kktix.com/*
 // @match        https://*.kktix.cc/*
-// @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/KKTIX%E6%90%B6%E7%A5%A8.user.js
-// @downloadURL  https://raw.githubusercontent.com/passer87/ticket/main/KKTIX%E6%90%B6%E7%A5%A8.user.js
+// @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/KKTIX%20%E5%AE%9A%E6%99%82%E6%90%B6%E7%A5%A8%E9%9D%A2%E6%9D%BF.user.js
+// @downloadURL  https://raw.githubusercontent.com/passer87/ticket/main/KKTIX%20%E5%AE%9A%E6%99%82%E6%90%B6%E7%A5%A8%E9%9D%A2%E6%9D%BF.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
