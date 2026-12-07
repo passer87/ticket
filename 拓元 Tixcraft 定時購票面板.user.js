@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      2.9
+// @version      3.0
 // @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
-// @updateURL    https://gist.githubusercontent.com/passer87/6db76e2834d49948dcdc34fb5f39ad8b/raw/%E6%8B%93%E5%85%83%E6%90%B6%E7%A5%A8.user.js
-// @downloadURL  https://gist.githubusercontent.com/passer87/6db76e2834d49948dcdc34fb5f39ad8b/raw/%E6%8B%93%E5%85%83%E6%90%B6%E7%A5%A8.user.js
+// @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/%E6%8B%93%E5%85%83%E6%90%B6%E7%A5%A8.user.js
+// @downloadURL  https://raw.githubusercontent.com/passer87/ticket/main/%E6%8B%93%E5%85%83%E6%90%B6%E7%A5%A8.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
