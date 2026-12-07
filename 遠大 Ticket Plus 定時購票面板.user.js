@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         遠大 Ticket Plus 定時購票面板
 // @namespace    local.ticketplus.timed
-// @version      4.0
-// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、避開文化幣勾選同意並自動下一步
+// @version      4.1
+// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、避開文化幣勾選同意並自動下一步
 // @match        https://ticketplus.com.tw/*
 // @match        https://*.ticketplus.com.tw/*
 // @updateURL    https://gist.githubusercontent.com/passer87/3720577b11b0de2a49bf24b312aa160a/raw/%E9%81%A0%E5%A4%A7%E6%90%B6%E7%A5%A8.user.js
@@ -154,12 +154,10 @@
 
   function listAreas() {
     const names = [];
-    // 從展開面板標題讀取
     [...document.querySelectorAll('.v-expansion-panel-header')].filter((e) => visible(e) && !inNav(e)).forEach((h) => {
       const t = cleanAreaName(h.textContent);
       if (t && !WHEELCHAIR.test(t)) names.push(t);
     });
-    // 從 + 按鈕所在票種列讀取
     const all = plusButtons();
     all.forEach((b) => {
       const text = areaRowText(b, [], all);
@@ -169,6 +167,38 @@
       }
     });
     return [...new Set(names)];
+  }
+
+  // ---------- 自動填入第 2~4 張同行者姓名 (略過已自動帶入的會員姓名) ----------
+  function fillCompanionNames(c) {
+    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
+    if (!names.length) return 0;
+
+    const emptyNameInputs = [...document.querySelectorAll('input[type="text"], input:not([type])')]
+      .filter((inp) => {
+        if (!visible(inp) || inNav(inp) || inp.disabled || inp.readOnly) return false;
+        if (inp.value.trim() !== '') return false; // 已有自動帶入會員名稱的欄位直接跳過
+
+        const attrHint = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+        if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|mobile|email|mail|idcard|identity|passport/.test(attrHint)) return false;
+
+        const labelText = norm((inp.closest('.v-input, tr, .form-group, .row, li, div') || {}).textContent || '');
+        if (/手機|電話|信箱|email|身分證|護照|序號|優惠|驗證/.test(labelText.toLowerCase())) return false;
+
+        return /name|姓名|持票人|購買人|參加人/.test(attrHint) || /姓名|持票人|購買人|參加人/.test(labelText);
+      });
+
+    let filled = 0;
+    emptyNameInputs.forEach((inp, idx) => {
+      if (names[idx]) {
+        inp.focus();
+        inp.value = names[idx];
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        filled++;
+      }
+    });
+    return filled;
   }
 
   // ---------- 各頁面自動化動作 ----------
@@ -208,7 +238,7 @@
     const inputs = [...document.querySelectorAll('input[type="text"], input:not([type])')]
       .filter((inp) => {
         if (!visible(inp) || inNav(inp) || inp.disabled || inp.readOnly) return false;
-        if (inp.value.trim() === codeStr) return false; // 已填過則不重複觸發
+        if (inp.value.trim() === codeStr) return false;
         const hint = ((inp.placeholder || '') + ' ' + (inp.name || '') + ' ' + (inp.id || '') + ' ' +
           norm((inp.closest('.v-input, .row, .form-group, div') || {}).textContent || '')).toLowerCase();
         return /序號|驗證|優惠|邀請|資格|通關|密碼|promo|coupon|code|verify|answer/.test(hint);
@@ -222,7 +252,6 @@
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     inp.dispatchEvent(new Event('change', { bubbles: true }));
 
-    // 尋找同區塊內的「驗證 / 送出 / 確認」按鈕
     const container = inp.closest('.v-card, .row, form, .container, div') || document;
     const submitBtn = [...container.querySelectorAll(CLICKABLE)]
       .find((b) => visible(b) && !inNav(b) && !isDisabled(b) && /^(驗證|送出|確認|確定|套用|兌換|submit|verify)$/i.test(norm(b.textContent)));
@@ -305,9 +334,9 @@
     root.innerHTML = `
       <style>
         * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
-        .panel { width: 315px; background: #fff; color: #222; border: 2px solid #2d9cdb; border-radius: 10px;
+        .panel { width: 320px; max-height: 92vh; overflow-y: auto; background: #fff; color: #222; border: 2px solid #2d9cdb; border-radius: 10px;
                  box-shadow: 0 6px 20px rgba(0,0,0,.3); font-size: 13px; }
-        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
+        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; position: sticky; top: 0; z-index: 2;
                 background: #2d9cdb; color: #fff; border-radius: 8px 8px 0 0; font-weight: bold; font-size: 14px; }
         .head button { background: transparent; border: 0; color: #fff; cursor: pointer; font-size: 16px; font-weight: bold; }
         .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
@@ -317,6 +346,8 @@
         .row select { flex: 1; min-width: 0; text-overflow: ellipsis; }
         .row button { padding: 4px 9px; border-radius: 6px; border: 1px solid #bbb; background: #f3f3f3; cursor: pointer; font-size: 14px; }
         .sub-inp { margin-top: 3px; display: none; }
+        .names-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+        .names-grid input { width: 100%; font-size: 12px; padding: 4px 5px; }
         .chk { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: #222; cursor: pointer; }
         .chk input { width: 15px; height: 15px; accent-color: #2d9cdb; }
         .btns { display: flex; gap: 8px; margin-top: 2px; }
@@ -327,7 +358,7 @@
         #where { font-size: 11px; color: #888; }
       </style>
       <div class="panel">
-        <div class="head"><span>遠大定時購票 v4.0</span><button id="min" title="收合/展開">—</button></div>
+        <div class="head"><span>遠大定時購票 v4.1</span><button id="min" title="收合/展開">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=按開始立即執行)
@@ -350,8 +381,15 @@
             </span>
             <input id="area_custom" class="sub-inp" type="text" placeholder="輸入票區關鍵字，可用逗號分隔 (例: 全票,搖滾)">
           </label>
-          <label>張數
+          <label>張數 (預設 4 張)
             <input id="qty" type="number" min="1" max="10" value="4">
+          </label>
+          <label>同行者姓名 (第 1 張自動帶入會員，此處填第 2~4 張)
+            <div class="names-grid">
+              <input id="name_2" type="text" placeholder="第2張姓名">
+              <input id="name_3" type="text" placeholder="第3張姓名">
+              <input id="name_4" type="text" placeholder="第4張姓名">
+            </div>
           </label>
           <label class="chk"><input id="f5" type="checkbox"> 到時間先 F5 重新整理 (SPA網頁通常免勾)</label>
           <label class="chk"><input id="auto_next" type="checkbox" checked> 自動勾選同意並按「下一步」</label>
@@ -367,7 +405,7 @@
     const $ = (sel) => root.querySelector(sel);
     const say = (t) => { $('#status').textContent = t; };
     const setBusy = (busy) => {
-      ['#time', '#game_sel', '#game_custom', '#reload_game', '#presale_code', '#area_sel', '#area_custom', '#reload_area', '#qty', '#f5', '#start']
+      ['#time', '#game_sel', '#game_custom', '#reload_game', '#presale_code', '#area_sel', '#area_custom', '#reload_area', '#qty', '#name_2', '#name_3', '#name_4', '#f5', '#start']
         .forEach((s) => { const el = $(s); if (el) el.disabled = busy; });
     };
 
@@ -379,6 +417,7 @@
       areaMode: '__ANY__',
       areaCustom: '',
       quantity: 4,
+      companionNames: ['', '', ''],
       reload: false,
       autoNext: true
     }, loadCfg());
@@ -529,6 +568,14 @@
               }
             }
           } else {
+            // 若進入第二頁 (沒有 + 按鈕) 或頁面上有空白實名制姓名欄，自動填入同行者姓名
+            const filledCount = fillCompanionNames(c);
+            if (filledCount > 0) {
+              say(`已自動填入 ${filledCount} 位同行者姓名...`);
+              await sleep(180);
+              continue;
+            }
+
             // 只針對「我已經閱讀並同意」打勾，不會勾文化幣
             if (simpleCheck()) {
               say('已自動打勾「我已經閱讀並同意」...');
@@ -537,7 +584,7 @@
             }
 
             if (!$('#auto_next').checked) {
-              say('已完成選擇/勾選，請手動按「下一步」');
+              say('已完成選擇/填寫，請手動按「下一步」');
               finish();
               return;
             }
@@ -604,6 +651,11 @@
         areaMode: $('#area_sel').value || '__ANY__',
         areaCustom: $('#area_custom').value.trim(),
         quantity: qty,
+        companionNames: [
+          $('#name_2').value.trim(),
+          $('#name_3').value.trim(),
+          $('#name_4').value.trim()
+        ],
         reload: $('#f5').checked,
         autoNext: $('#auto_next').checked
       };
@@ -639,6 +691,7 @@
     const state = getState();
     const running = state && state.mode === 'running' && Date.now() < state.until;
     const timeStillValid = saved.time && new Date(saved.time).getTime() > Date.now();
+    const cNames = Array.isArray(saved.companionNames) ? saved.companionNames : ['', '', ''];
 
     $('#where').textContent = '目前頁面: ' + PAGE_NAME[pageOf()];
     $('#time').value = running || timeStillValid ? (saved.time || defaultTime()) : defaultTime();
@@ -646,6 +699,9 @@
     $('#presale_code').value = saved.presaleCode || '';
     $('#area_custom').value = saved.areaCustom || '';
     $('#qty').value = saved.quantity || 4;
+    $('#name_2').value = cNames[0] || '';
+    $('#name_3').value = cNames[1] || '';
+    $('#name_4').value = cNames[2] || '';
     $('#f5').checked = !!saved.reload;
     $('#auto_next').checked = saved.autoNext !== false;
 
