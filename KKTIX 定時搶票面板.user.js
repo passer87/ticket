@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         KKTIX 定時搶票面板
 // @namespace    local.kktix.timed
-// @version      3.6
-// @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、三階段接力自動勾選同意並下一步
+// @version      3.7
+// @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、預填同行者姓名(預設4張)、三階段接力自動勾選同意並下一步
 // @match        https://kktix.com/*
 // @match        https://*.kktix.com/*
 // @match        https://*.kktix.cc/*
@@ -176,6 +176,40 @@
     return true;
   }
 
+  // ---------- 自動填入第 2~4 張同行者姓名 (略過已自動帶入的會員姓名) ----------
+  function fillCompanionNames(c) {
+    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
+    if (!names.length) return 0;
+
+    const emptyNameInputs = [...document.querySelectorAll('input[type="text"], input:not([type])')]
+      .filter((inp) => {
+        if (!visible(inp) || inp.disabled || inp.readOnly) return false;
+        if (inp.closest('#' + HOST_ID)) return false;
+        if (inp.value.trim() !== '') return false; // 已有自動帶入會員名稱的欄位直接跳過
+
+        const attrHint = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '') + ' ' + (inp.getAttribute('ng-model') || '')).toLowerCase();
+        if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|mobile|email|mail|idcard|identity|passport/.test(attrHint)) return false;
+
+        const labelText = norm((inp.closest('.form-group, .control-group, tr, .row, li, div') || {}).textContent || '');
+        if (/手機|電話|信箱|email|身分證|護照|序號|優惠|驗證/.test(labelText.toLowerCase())) return false;
+
+        return /name|姓名|持票人|購買人|參加人|attendee/.test(attrHint) || /姓名|持票人|購買人|參加人/.test(labelText);
+      });
+
+    let filled = 0;
+    emptyNameInputs.forEach((inp, idx) => {
+      if (names[idx]) {
+        inp.focus();
+        inp.value = names[idx];
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        inp.dispatchEvent(new Event('blur', { bubbles: true }));
+        filled++;
+      }
+    });
+    return filled;
+  }
+
   // ---------- 尋找並勾選「我已經閱讀並同意 服務條款 與 隱私權政策。」 ----------
   let agreeTryCount = 0;
 
@@ -251,9 +285,9 @@
     root.innerHTML = `
       <style>
         * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
-        .panel { width: 315px; background: #fff; color: #222; border: 2px solid #2b6cb0; border-radius: 10px;
+        .panel { width: 320px; max-height: 92vh; overflow-y: auto; background: #fff; color: #222; border: 2px solid #2b6cb0; border-radius: 10px;
                  box-shadow: 0 6px 20px rgba(0,0,0,.35); font-size: 13px; }
-        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
+        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; position: sticky; top: 0; z-index: 2;
                 background: #2b6cb0; color: #fff; border-radius: 8px 8px 0 0; font-weight: bold; font-size: 14px; }
         .head button { background: transparent; border: 0; color: #fff; cursor: pointer; font-size: 16px; font-weight: bold; }
         .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
@@ -263,6 +297,8 @@
         .row select { flex: 1; min-width: 0; text-overflow: ellipsis; }
         .row button { padding: 4px 9px; border-radius: 6px; border: 1px solid #bbb; background: #f3f3f3; cursor: pointer; font-size: 14px; }
         .sub-inp { margin-top: 3px; display: none; }
+        .names-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+        .names-grid input { width: 100%; font-size: 12px; padding: 4px 5px; }
         .chk { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: #222; cursor: pointer; }
         .chk input { width: 15px; height: 15px; accent-color: #2b6cb0; }
         .btns { display: flex; gap: 8px; margin-top: 2px; }
@@ -273,7 +309,7 @@
         #where { font-size: 11px; color: #888; }
       </style>
       <div class="panel">
-        <div class="head"><span>KKTIX 三階段搶票 v3.5</span><button id="min" title="收合/展開">—</button></div>
+        <div class="head"><span>KKTIX 三階段搶票 v3.7</span><button id="min" title="收合/展開">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=按開始立即執行)
@@ -289,8 +325,15 @@
           <label>購票序號 / 問答答案 (選填，無則自動跳過)
             <input id="presale_code" type="text" placeholder="若需邀請碼/序號/答題請填寫，否則留空">
           </label>
-          <label>張數
+          <label>張數 (預設 4 張)
             <input id="qty" type="number" min="1" max="10" value="4">
+          </label>
+          <label>同行者姓名 (第 1 張自動帶入會員，此處填第 2~4 張)
+            <div class="names-grid">
+              <input id="name_2" type="text" placeholder="第2張姓名">
+              <input id="name_3" type="text" placeholder="第3張姓名">
+              <input id="name_4" type="text" placeholder="第4張姓名">
+            </div>
           </label>
           <label class="chk"><input id="f5" type="checkbox" checked> 到時間先 F5 重新整理</label>
           <label class="chk"><input id="auto_form_submit" type="checkbox" checked> 表單頁勾選同意後自動按確認/下一步</label>
@@ -307,7 +350,7 @@
     const say = (t) => { $('#status').textContent = t; };
 
     function setBusy(busy) {
-      ['#time', '#ticket_sel', '#ticket_custom', '#reload', '#presale_code', '#qty', '#f5', '#start']
+      ['#time', '#ticket_sel', '#ticket_custom', '#reload', '#presale_code', '#qty', '#name_2', '#name_3', '#name_4', '#f5', '#start']
         .forEach((s) => { const el = $(s); if (el) el.disabled = busy; });
     }
 
@@ -317,6 +360,7 @@
       ticketCustom: '',
       presaleCode: '',
       quantity: 4,
+      companionNames: ['', '', ''],
       reload: true,
       autoFormSubmit: true
     }, loadCfg());
@@ -399,7 +443,6 @@
 
         // ================= 【階段 2：選擇票種】 =================
         if (stage === 2) {
-          // 若有填寫序號/問答且頁面出現輸入框，優先填入
           if (fillPresaleOrQuestion(c)) {
             say('階段2：已自動填入購票序號/問答答案...');
             await sleep(250);
@@ -419,7 +462,6 @@
             continue;
           }
 
-          // 若選票頁本身也有同意條款框，順手勾起來
           const chkOnStep2 = findAgreeCheckbox();
           if (chkOnStep2 && !chkOnStep2.checked) {
             ensureAgreeChecked();
@@ -427,7 +469,6 @@
             continue;
           }
 
-          // 點擊「下一步」前往階段 3（填寫表單頁），不呼叫 finish() 以持續接力
           if (!stage2NextClicked) {
             const next = findUnlockedNextBtn();
             if (next) {
@@ -444,8 +485,15 @@
           continue;
         }
 
-        // ================= 【階段 3：填寫表單 (勾選同意條款)】 =================
+        // ================= 【階段 3：填寫表單 (填同行者姓名 + 勾選同意條款)】 =================
         if (stage === 3) {
+          const filledCount = fillCompanionNames(c);
+          if (filledCount > 0) {
+            say(`階段3 (表單頁)：已自動填入 ${filledCount} 位同行者姓名...`);
+            await sleep(200);
+            continue;
+          }
+
           const chk = findAgreeCheckbox();
           if (chk && !chk.checked) {
             ensureAgreeChecked();
@@ -456,7 +504,7 @@
 
           if (chk && chk.checked) {
             if (!$('#auto_form_submit').checked) {
-              say('✅ 階段3：已自動勾選「我已經閱讀並同意」！請填寫表單後送出');
+              say('✅ 階段3：已完成填寫與勾選同意！請確認資料後送出');
               finish();
               return true;
             }
@@ -467,7 +515,7 @@
                 await sleep(150);
                 finalBtn.click();
                 setTimeout(clickCustomConfirmModal, 200);
-                say('✅ 階段3：已勾選同意並點擊確認表單！');
+                say('✅ 階段3：已完成填寫、勾選同意並點擊確認表單！');
                 finish();
                 return true;
               }
@@ -506,6 +554,11 @@
         ticketCustom: $('#ticket_custom').value.trim(),
         presaleCode: $('#presale_code').value.trim(),
         quantity: qty,
+        companionNames: [
+          $('#name_2').value.trim(),
+          $('#name_3').value.trim(),
+          $('#name_4').value.trim()
+        ],
         reload: $('#f5').checked,
         autoFormSubmit: $('#auto_form_submit').checked
       };
@@ -541,12 +594,16 @@
     const st = getState();
     const isRunning = (st && st.mode === 'running' && Date.now() < st.until) || fromHash;
     const isArmed = st && st.mode === 'armed' && saved.time && new Date(saved.time).getTime() > Date.now();
+    const cNames = Array.isArray(saved.companionNames) ? saved.companionNames : ['', '', ''];
 
     $('#where').textContent = '目前頁面: ' + STAGE_NAME[getStage()];
     $('#time').value = isRunning || isArmed ? (saved.time || defaultTime()) : defaultTime();
     $('#ticket_custom').value = saved.ticketCustom || '';
     $('#presale_code').value = saved.presaleCode || '';
     $('#qty').value = saved.quantity || 4;
+    $('#name_2').value = cNames[0] || '';
+    $('#name_3').value = cNames[1] || '';
+    $('#name_4').value = cNames[2] || '';
     $('#f5').checked = saved.reload !== false;
     $('#auto_form_submit').checked = saved.autoFormSubmit !== false;
     refreshTickets();
@@ -577,7 +634,7 @@
       const id = ++runId;
       setBusy(true);
       runSteps(id, saved);
-    } else if (isArmed) {
+    } else if (state && state.mode === 'armed' && timeStillValid) {
       go(saved);
     } else {
       clearState();
