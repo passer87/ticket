@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         遠大 Ticket Plus 定時購票面板
 // @namespace    local.ticketplus.timed
-// @version      4.1
+// @version      4.2
 // @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、避開文化幣勾選同意並自動下一步
 // @match        https://ticketplus.com.tw/*
 // @match        https://*.ticketplus.com.tw/*
-// @updateURL    https://gist.githubusercontent.com/passer87/3720577b11b0de2a49bf24b312aa160a/raw/%E9%81%A0%E5%A4%A7%E6%90%B6%E7%A5%A8.user.js
-// @downloadURL  https://gist.githubusercontent.com/passer87/3720577b11b0de2a49bf24b312aa160a/raw/%E9%81%A0%E5%A4%A7%E6%90%B6%E7%A5%A8.user.js
+// @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/%E9%81%A0%E5%A4%A7%E6%90%B6%E7%A5%A8.user.js
+// @downloadURL  https://raw.githubusercontent.com/passer87/ticket/main/%E9%81%A0%E5%A4%A7%E6%90%B6%E7%A5%A8.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
