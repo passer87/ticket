@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      2.8
-// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、驗證碼輸滿4碼自動送出
+// @version      2.9
+// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
 // @updateURL    https://gist.githubusercontent.com/passer87/6db76e2834d49948dcdc34fb5f39ad8b/raw/%E6%8B%93%E5%85%83%E6%90%B6%E7%A5%A8.user.js
@@ -157,6 +157,35 @@
     return [...new Set(names)];
   }
 
+  // ---------- 自動填入第 2~4 張同行者姓名 (略過已自動帶入的會員姓名) ----------
+  function fillCompanionNames(c) {
+    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
+    if (!names.length) return 0;
+
+    const emptyNameInputs = [...document.querySelectorAll('input[type="text"], input:not([type])')]
+      .filter((inp) => {
+        if (!visible(inp) || inp.disabled || inp.readOnly) return false;
+        if (inp.value.trim() !== '') return false;
+
+        const idName = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+        if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|email|idcard|identity/.test(idName)) return false;
+
+        const labelText = norm((inp.closest('tr, .form-group, .row, li, div') || {}).textContent || '');
+        return /name|姓名|持票人|購買人/.test(idName) || /姓名|持票人|購買人/.test(labelText);
+      });
+
+    let filled = 0;
+    emptyNameInputs.forEach((inp, idx) => {
+      if (names[idx]) {
+        inp.value = names[idx];
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        filled++;
+      }
+    });
+    return filled;
+  }
+
   // ---------- 各頁面自動化動作 ----------
   function actDetail() {
     const evId = path.split('/')[3] || '';
@@ -294,6 +323,8 @@
     sel.value = String(n);
     sel.dispatchEvent(new Event('change', { bubbles: true }));
 
+    setTimeout(() => fillCompanionNames(c), 120);
+
     const agree = document.querySelector('#TicketForm_agree');
     if (agree && !agree.checked) {
       agree.click();
@@ -321,9 +352,9 @@
     root.innerHTML = `
       <style>
         * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
-        .panel { width: 315px; background: #fff; color: #222; border: 2px solid #c53030; border-radius: 10px;
+        .panel { width: 320px; max-height: 92vh; overflow-y: auto; background: #fff; color: #222; border: 2px solid #c53030; border-radius: 10px;
                  box-shadow: 0 6px 20px rgba(0,0,0,.3); font-size: 13px; }
-        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
+        .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; position: sticky; top: 0; z-index: 2;
                 background: #c53030; color: #fff; border-radius: 8px 8px 0 0; font-weight: bold; font-size: 14px; }
         .head button { background: transparent; border: 0; color: #fff; cursor: pointer; font-size: 16px; font-weight: bold; }
         .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
@@ -333,6 +364,8 @@
         .row select { flex: 1; min-width: 0; text-overflow: ellipsis; }
         .row button { padding: 4px 9px; border-radius: 6px; border: 1px solid #bbb; background: #f3f3f3; cursor: pointer; font-size: 14px; }
         .sub-inp { margin-top: 3px; display: none; }
+        .names-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+        .names-grid input { width: 100%; font-size: 12px; padding: 4px 5px; }
         .chk { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: #222; cursor: pointer; }
         .chk input { width: 15px; height: 15px; accent-color: #c53030; }
         .btns { display: flex; gap: 8px; margin-top: 2px; }
@@ -343,7 +376,7 @@
         #where { font-size: 11px; color: #888; }
       </style>
       <div class="panel">
-        <div class="head"><span>拓元定時購票 v2.8</span><button id="min" title="收合/展開">—</button></div>
+        <div class="head"><span>拓元定時購票 v2.9</span><button id="min" title="收合/展開">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=按開始立即執行)
@@ -366,8 +399,15 @@
             </span>
             <input id="area_custom" class="sub-inp" type="text" placeholder="輸入票區關鍵字，可用逗號分隔 (例: 紅1,紅2,搖滾)">
           </label>
-          <label>張數
+          <label>張數 (預設 4 張)
             <input id="qty" type="number" min="1" max="10" value="4">
+          </label>
+          <label>同行者姓名 (第 1 張自動帶入會員，此處填第 2~4 張)
+            <div class="names-grid">
+              <input id="name_2" type="text" placeholder="第2張姓名">
+              <input id="name_3" type="text" placeholder="第3張姓名">
+              <input id="name_4" type="text" placeholder="第4張姓名">
+            </div>
           </label>
           <label class="chk"><input id="f5" type="checkbox" checked> 到時間先 F5 重新整理</label>
           <label class="chk"><input id="auto_cap" type="checkbox" checked> 驗證碼輸滿 4 碼自動按「確認張數」</label>
@@ -383,7 +423,7 @@
     const $ = (sel) => root.querySelector(sel);
     const say = (t) => { $('#status').textContent = t; };
     const setBusy = (busy) => {
-      ['#time', '#game_sel', '#game_custom', '#reload_game', '#presale_code', '#area_sel', '#area_custom', '#reload_area', '#qty', '#f5', '#start']
+      ['#time', '#game_sel', '#game_custom', '#reload_game', '#presale_code', '#area_sel', '#area_custom', '#reload_area', '#qty', '#name_2', '#name_3', '#name_4', '#f5', '#start']
         .forEach((s) => { const el = $(s); if (el) el.disabled = busy; });
     };
 
@@ -395,6 +435,7 @@
       areaMode: '__ANY__',
       areaCustom: '',
       quantity: 4,
+      companionNames: ['', '', ''],
       reload: true,
       autoCap: true
     }, loadCfg());
@@ -460,7 +501,10 @@
       dismissCookieBanner();
 
       if (page === 'checkout') {
-        say('🎉 已進入結帳流程，請完成付款！');
+        const filledCount = fillCompanionNames(c);
+        say(filledCount > 0
+          ? `🎉 已進入結帳頁並自動填入 ${filledCount} 位同行者姓名，請完成付款！`
+          : '🎉 已進入結帳流程，請完成付款！');
         finish();
         return;
       }
@@ -595,6 +639,11 @@
         areaMode: $('#area_sel').value || '__ANY__',
         areaCustom: $('#area_custom').value.trim(),
         quantity: qty,
+        companionNames: [
+          $('#name_2').value.trim(),
+          $('#name_3').value.trim(),
+          $('#name_4').value.trim()
+        ],
         reload: $('#f5').checked,
         autoCap: $('#auto_cap').checked
       };
@@ -627,6 +676,7 @@
     const state = getState();
     const running = state && state.mode === 'running' && Date.now() < state.until;
     const timeStillValid = saved.time && new Date(saved.time).getTime() > Date.now();
+    const cNames = Array.isArray(saved.companionNames) ? saved.companionNames : ['', '', ''];
 
     $('#where').textContent = '目前頁面: ' + PAGE_NAME[page];
     $('#time').value = running || timeStillValid ? (saved.time || defaultTime()) : defaultTime();
@@ -634,6 +684,9 @@
     $('#presale_code').value = saved.presaleCode || '';
     $('#area_custom').value = saved.areaCustom || '';
     $('#qty').value = saved.quantity || 4;
+    $('#name_2').value = cNames[0] || '';
+    $('#name_3').value = cNames[1] || '';
+    $('#name_4').value = cNames[2] || '';
     $('#f5').checked = saved.reload !== false;
     $('#auto_cap').checked = saved.autoCap !== false;
 
