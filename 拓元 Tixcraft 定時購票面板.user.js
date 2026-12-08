@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      3.4
+// @version      3.5
 // @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
@@ -15,7 +15,7 @@
   'use strict';
 
   const CFG_KEY = 'tx_timed_cfg_v2', STATE_KEY = 'tx_timed_state_v2', HOST_ID = 'tx-shadow-host-v2';
-  const RETRY_MS = 15000, RUN_WIN_MS = 120000, BOUNCE_MS = 1200, PAGE_WAIT_MS = 2000, RELOAD_MS = 700, LOOP_MS = 80;
+  const RETRY_MS = 20000, RUN_WIN_MS = 120000, BOUNCE_MS = 1000, PAGE_WAIT_MS = 3500, RELOAD_MS = 700, LOOP_MS = 80;
   const MAX_HOPS = 20, MAX_VERIFY = 2;
 
   const SOLD_OUT = /已售完|售完|無票|暫無|sold\s*out/i;
@@ -23,7 +23,6 @@
   const BUY_RE = /立即訂購/;
   const OK_RE = /^(確定|確認|是|OK|Confirm)$/i;
 
-  // ---------- 核心精簡工具 ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const pad = (n) => String(n).padStart(2, '0');
@@ -55,15 +54,17 @@
     return (h ? `${h}:${pad(m)}` : m) + ':' + pad(s % 60);
   }
 
-  // ---------- 頁面識別與彈窗處理 ----------
-  const path = location.pathname;
-  const page = path.startsWith('/ticket/ticket/') ? 'ticket'
-    : path.startsWith('/ticket/area/') ? 'area'
-    : path.startsWith('/ticket/verify/') ? 'verify'
-    : /^\/ticket\/(checkout|order)/.test(path) ? 'checkout'
-    : path.startsWith('/activity/game/') ? 'game'
-    : path.startsWith('/activity/detail/') ? 'detail'
-    : 'other';
+  // ---------- 動態判斷目前頁面 (支援 SPA/AJAX 變化) ----------
+  function getPage() {
+    const p = location.pathname;
+    if (p.startsWith('/ticket/ticket/')) return 'ticket';
+    if (p.startsWith('/ticket/area/')) return 'area';
+    if (p.startsWith('/ticket/verify/')) return 'verify';
+    if (/^\/ticket\/(checkout|order)/.test(p)) return 'checkout';
+    if (p.startsWith('/activity/game/')) return 'game';
+    if (p.startsWith('/activity/detail/')) return 'detail';
+    return 'other';
+  }
 
   const PAGE_NAME = { ticket: '選張數頁', area: '選票區頁', verify: '序號/驗證頁', checkout: '結帳頁', game: '場次頁', detail: '活動介紹頁', other: '其他頁面' };
 
@@ -105,7 +106,12 @@
     return [...new Set(items.filter(Boolean))];
   }
 
-  const getAreaLinks = () => [...new Set(qsa('.zone a, .area-list a, ul.area-list li a, a[id^="group_"]'))];
+  // 只抓真正可點擊的票區連結 (排除不可點的 group_ 群組標題)
+  function getAreaLinks() {
+    const links = qsa('ul.area-list li a, .area-list a, .zone ul li a').filter((a) => !String(a.id || '').startsWith('group_'));
+    return [...new Set(links.length ? links : qsa('.zone a').filter((a) => !String(a.id || '').startsWith('group_')))];
+  }
+
   const cleanArea = (t) => norm(t).replace(/熱賣中|已售完|售完|剩餘\s*\d+|sold\s*out/gi, '').replace(/\s+/g, ' ').trim();
   const listAreas = () => [...new Set(getAreaLinks().map((a) => cleanArea(a.textContent)).filter(Boolean))];
 
@@ -124,12 +130,19 @@
     return count;
   }
 
+  let tabExpanded = false;
   function actDetail() {
-    const evId = path.split('/')[3] || '';
+    const evId = location.pathname.split('/')[3] || '';
     const a = (evId && qs(`a[href*="/activity/game/${evId}"]`)) || qs('a[href*="/activity/game/"]');
-    if (a) { goOrClick(a); return true; }
-    const tab = qs('li.buy a, a[href="#gameList"]');
-    if (tab && visible(tab)) tab.click();
+    if (a && visible(a)) { goOrClick(a); return 'nav'; }
+    if (!tabExpanded) {
+      const tab = qs('li.buy a, a[href="#gameList"]');
+      if (tab && visible(tab)) {
+        tab.click();
+        tabExpanded = true;
+        return 'expanded';
+      }
+    }
     return false;
   }
 
@@ -159,10 +172,15 @@
   function actArea(c) {
     const isAny = !c.areaMode || c.areaMode === '__ANY__';
     const kList = c.areaMode === '__CUSTOM__' ? kws(c.areaCustom) : (!isAny ? [c.areaMode] : []);
-    for (const a of getAreaLinks()) {
+    const links = getAreaLinks().filter(visible);
+    for (const a of links) {
       const raw = norm(a.textContent);
       if (!raw || SOLD_OUT.test(raw) || (isAny && WHEELCHAIR.test(raw))) continue;
-      if (matchAny(cleanArea(raw), kList) || matchAny(raw, kList)) { a.click(); return true; }
+      if (matchAny(cleanArea(raw), kList) || matchAny(raw, kList)) {
+        a.scrollIntoView({ block: 'center', behavior: 'instant' });
+        a.click();
+        return true;
+      }
     }
     return false;
   }
@@ -188,22 +206,26 @@
   }
 
   function actTicket(c) {
-    const sel = qsa('select[id^="TicketForm_ticketPrice"], select[name^="TicketForm[ticketPrice]"]').find((s) => !s.disabled);
-    if (!sel) return false;
-    const nums = qsa('option', sel).map((o) => parseInt(o.value, 10)).filter((n) => !isNaN(n));
-    const n = Math.min(c.quantity, nums.length ? Math.max(...nums) : 0);
-    if (n < 1) return false;
+    const sels = qsa('select[id^="TicketForm_ticketPrice"], select[name^="TicketForm[ticketPrice]"]')
+      .filter((s) => !s.disabled && visible(s));
+    if (!sels.length) return false;
 
-    sel.value = String(n);
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    setTimeout(() => fillNames(c), 120);
+    for (const sel of sels) {
+      const nums = qsa('option', sel).map((o) => parseInt(o.value, 10)).filter((n) => !isNaN(n) && n > 0);
+      if (!nums.length) continue;
+      const n = Math.min(c.quantity, Math.max(...nums));
+      sel.value = String(n);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      setTimeout(() => fillNames(c), 120);
 
-    const agree = qs('#TicketForm_agree');
-    if (agree && !agree.checked) { agree.click(); agree.dispatchEvent(new Event('change', { bubbles: true })); }
+      const agree = qs('#TicketForm_agree');
+      if (agree && !agree.checked) { agree.click(); agree.dispatchEvent(new Event('change', { bubbles: true })); }
 
-    const code = qs('#TicketForm_verifyCode');
-    if (code) { code.scrollIntoView({ block: 'center', behavior: 'instant' }); code.focus(); }
-    return n;
+      const code = qs('#TicketForm_verifyCode');
+      if (code) { code.scrollIntoView({ block: 'center', behavior: 'instant' }); code.focus(); }
+      return n;
+    }
+    return false;
   }
 
   // ---------- 面板與流程 ----------
@@ -232,7 +254,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>拓元定時購票 v3.2</span><button id="min">—</button></div>
+        <div class="head"><span>拓元定時購票 v3.4</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -279,6 +301,9 @@
       const ck = qs('#onetrust-accept-btn-handler, .cookie-accept');
       if (ck && visible(ck)) ck.click();
 
+      const page = getPage();
+      $('#where').textContent = '目前頁面: ' + PAGE_NAME[page];
+
       if (page === 'checkout') {
         const n = fillNames(c);
         say(n ? `🎉 已進入結帳頁並填入 ${n} 位姓名，請完成付款！` : '🎉 已進入結帳流程，請完成付款！');
@@ -310,28 +335,49 @@
       }
 
       const isPoll = page === 'detail' || page === 'game';
-      const deadline = Date.now() + (isPoll ? PAGE_WAIT_MS : RETRY_MS);
+      let deadline = Date.now() + (isPoll ? PAGE_WAIT_MS : RETRY_MS);
       say(`執行中 (${PAGE_NAME[page]})...`);
 
       while (id === runId && Date.now() < deadline) {
-        const r = page === 'detail' ? (actGame(c) || actDetail())
-          : page === 'game' ? actGame(c)
-          : page === 'area' ? actArea(c)
-          : page === 'ticket' ? actTicket(c) : false;
-
-        if (r) {
-          if (page === 'ticket') {
-            bindCaptcha(() => $('#auto_cap').checked, say);
-            state(Object.assign({}, cur, { from: 'ticket', until: Date.now() + RUN_WIN_MS }));
-            setBusy(false);
-            return say(`✅ 已選 ${r} 張並勾選同意！請輸入 4 碼驗證碼` + ($('#auto_cap').checked ? ' (輸滿自動送出)' : ''));
+        if (page === 'detail') {
+          if (actGame(c)) {
+            state(Object.assign({}, cur, { hops: hops + 1, from: page }));
+            say(`已點選場次，前往下一頁... (第 ${hops + 1} 次)`);
+            await sleep(1200);
+            continue;
           }
-          state(Object.assign({}, cur, { hops: hops + 1, from: page }));
-          say(`已點擊，前往下一頁... (第 ${hops + 1} 次)`);
-          await sleep(1200);
+          const det = actDetail();
+          if (det === 'expanded') {
+            say('已展開場次列表，等待載入按鈕...');
+            deadline = Date.now() + PAGE_WAIT_MS;
+            await sleep(400);
+            continue;
+          }
+          if (det === 'nav') {
+            state(Object.assign({}, cur, { hops: hops + 1, from: page }));
+            say('前往場次列表頁...');
+            await sleep(1200);
+            continue;
+          }
         } else {
-          await sleep(LOOP_MS);
+          const r = page === 'game' ? actGame(c)
+            : page === 'area' ? actArea(c)
+            : page === 'ticket' ? actTicket(c) : false;
+
+          if (r) {
+            if (page === 'ticket') {
+              bindCaptcha(() => $('#auto_cap').checked, say);
+              state(Object.assign({}, cur, { from: 'ticket', until: Date.now() + RUN_WIN_MS }));
+              setBusy(false);
+              return say(`✅ 已選 ${r} 張並勾選同意！請輸入 4 碼驗證碼` + ($('#auto_cap').checked ? ' (輸滿自動送出)' : ''));
+            }
+            state(Object.assign({}, cur, { hops: hops + 1, from: page }));
+            say(`已點擊，前往下一頁... (第 ${hops + 1} 次)`);
+            await sleep(1200);
+            continue;
+          }
         }
+        await sleep(LOOP_MS);
       }
 
       if (id === runId) {
@@ -363,48 +409,4 @@
     }
 
     const readCfg = () => {
-      const quantity = Math.max(1, Math.min(10, parseInt($('#qty').value, 10) || 4));
-      $('#qty').value = quantity;
-      return {
-        time: $('#time').value, gameMode: $('#game_sel').value || '__ANY__', gameCustom: $('#game_custom').value.trim(),
-        presaleCode: $('#presale_code').value.trim(), areaMode: $('#area_sel').value || '__ANY__', areaCustom: $('#area_custom').value.trim(),
-        quantity, companionNames: [$('#n2').value.trim(), $('#n3').value.trim(), $('#n4').value.trim()],
-        reload: $('#f5').checked, autoCap: $('#auto_cap').checked
-      };
-    };
-
-    const st = state(), running = st?.mode === 'running' && Date.now() < st.until, validT = saved.time && new Date(saved.time) > Date.now();
-    $('#where').textContent = '目前頁面: ' + PAGE_NAME[page];
-    $('#time').value = (running || validT) ? (saved.time || defaultTime()) : defaultTime();
-    $('#game_custom').value = saved.gameCustom; $('#presale_code').value = saved.presaleCode; $('#area_custom').value = saved.areaCustom;
-    $('#qty').value = saved.quantity; $('#f5').checked = saved.reload !== false; $('#auto_cap').checked = saved.autoCap !== false;
-    ['#n2', '#n3', '#n4'].forEach((s, i) => { $(s).value = (saved.companionNames || [])[i] || ''; });
-    refreshGames(); refreshAreas();
-
-    $('#game_sel').onchange = $('#area_sel').onchange = toggleSub;
-    $('#re_game').onclick = () => { refreshGames(); say('已重新讀取場次'); };
-    $('#re_area').onclick = () => { refreshAreas(); say('已重新讀取票區'); };
-    $('#auto_cap').onchange = () => cfg(readCfg());
-    $('#min').onclick = () => { const b = $('#body'); b.style.display = b.style.display === 'none' ? '' : 'none'; };
-    $('#cancel').onclick = () => { runId++; finish(); say('已取消'); };
-    $('#start').onclick = () => {
-      const c = readCfg(); if (!c.time) return say('請設定開賣時間');
-      cfg(c);
-      if (new Date(c.time) <= Date.now()) { setBusy(true); state({ mode: 'running', until: Date.now() + RUN_WIN_MS }); runPage(++runId, c); }
-      else { state({ mode: 'armed' }); go(c); }
-    };
-
-    if (page === 'ticket') bindCaptcha(() => $('#auto_cap').checked, say);
-    setInterval(() => {
-      if (!$('#game_sel').disabled && $('#game_sel').options.length <= 2 && listGames().length) refreshGames();
-      if (!$('#area_sel').disabled && $('#area_sel').options.length <= 2 && listAreas().length) refreshAreas();
-    }, 800);
-
-    if (running) { setBusy(true); runPage(++runId, saved); }
-    else if (st?.mode === 'armed' && validT) go(saved);
-    else state(null);
-  }
-
-  initPanel();
-  setInterval(initPanel, 800);
-})();
+      const quantity = Math.max(1, Math.min(10, parseInt($('#qty').value, 1
