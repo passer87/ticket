@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      4.1
+// @version      4.2
 // @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
@@ -15,7 +15,7 @@
   'use strict';
 
   const CFG_KEY = 'tx_timed_cfg_v2', STATE_KEY = 'tx_timed_state_v2', HOST_ID = 'tx-shadow-host-v2';
-  const RETRY_MS = 20000, RUN_WIN_MS = 120000, BOUNCE_MS = 800, PAGE_WAIT_MS = 5000, RELOAD_MS = 700, STEP_DELAY_MS = 400, NAV_WAIT_MS = 3500, LOOP_MS = 80;
+  const RETRY_MS = 20000, RUN_WIN_MS = 120000, BOUNCE_MS = 800, PAGE_WAIT_MS = 5000, RELOAD_MS = 700, STEP_DELAY_MS = 400, NAV_WAIT_MS = 3500, LOOP_MS = 60;
   const MAX_HOPS = 20, MAX_VERIFY = 2;
 
   const SOLD_OUT = /已售完|售完|無票|暫無|sold\s*out/i;
@@ -127,22 +127,31 @@
     return count;
   }
 
-  let tabExpanded = false;
+  let tabClickedAt = 0;
   function actDetail() {
-    // 若場次列表已展開在畫面上，絕不再點擊「立即購票」避免打斷跳轉
-    if (visible(qs('#gameList')) || getGameBtns().length > 0) return false;
+    // 場次按鈕已出現在畫面上時，不再點「立即購票」
+    if (getGameBtns().length > 0) return false;
 
-    if (!tabExpanded) {
-      const tab = qs('li.buy a, a[href="#gameList"]');
+    const now = Date.now();
+    // 第一次先點擊「立即購票」Tab（不直接跳網址，避免打斷原本的 AJAX 展開）
+    if (!tabClickedAt) {
+      const tab = qs('li.buy a, a[href="#gameList"], a[href*="/activity/game/"]');
       if (tab && visible(tab)) {
+        tabClickedAt = now;
         tab.click();
-        tabExpanded = true;
-        return 'expanded';
+        return 'clicked';
       }
     }
-    const evId = location.pathname.split('/')[3] || '';
-    const a = (evId && qsa(`a[href*="/activity/game/${evId}"]`).find(visible)) || qsa('a[href*="/activity/game/"]').find(visible);
-    if (a) { goOrClick(a); return 'nav'; }
+
+    // 若點擊 Tab 超過 1.8 秒仍未跳轉也未展開場次表，強制改走直接網址跳轉
+    if (tabClickedAt && now - tabClickedAt > 1800) {
+      tabClickedAt = now + 99999; // 防止重複執行
+      const evId = location.pathname.split('/')[3] || '';
+      if (evId) {
+        location.href = `${location.origin}/activity/game/${evId}`;
+        return 'nav';
+      }
+    }
     return false;
   }
 
@@ -254,7 +263,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>拓元定時購票 v4.1</span><button id="min">—</button></div>
+        <div class="head"><span>拓元定時購票 v4.2</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -347,15 +356,14 @@
             return;
           }
           const det = actDetail();
-          if (det === 'expanded') {
-            say('已展開場次列表，400ms 後點擊「立即訂購」...');
-            deadline = Date.now() + PAGE_WAIT_MS;
+          if (det === 'clicked') {
+            say('已點擊「立即購票」，等待場次列表展開...');
             await sleep(STEP_DELAY_MS);
             continue;
           }
           if (det === 'nav') {
             state(Object.assign({}, cur, { hops: hops + 1, from: page }));
-            say('前往場次列表頁...');
+            say('直接導向場次列表頁...');
             await sleep(NAV_WAIT_MS);
             return;
           }
@@ -434,7 +442,7 @@
     $('#min').onclick = () => { const b = $('#body'); b.style.display = b.style.display === 'none' ? '' : 'none'; };
     $('#cancel').onclick = () => { runId++; finish(); say('已取消'); };
     $('#start').onclick = () => {
-      tabExpanded = false;
+      tabClickedAt = 0;
       const c = readCfg(); if (!c.time) return say('請設定開賣時間');
       cfg(c);
       if (new Date(c.time) <= Date.now()) { setBusy(true); state({ mode: 'running', until: Date.now() + RUN_WIN_MS }); runPage(++runId, c); }
