@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      3.6
+// @version      3.8
 // @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
@@ -15,7 +15,7 @@
   'use strict';
 
   const CFG_KEY = 'tx_timed_cfg_v2', STATE_KEY = 'tx_timed_state_v2', HOST_ID = 'tx-shadow-host-v2';
-  const RETRY_MS = 20000, RUN_WIN_MS = 120000, BOUNCE_MS = 500, PAGE_WAIT_MS = 3500, RELOAD_MS = 700, LOOP_MS = 50;
+  const RETRY_MS = 20000, RUN_WIN_MS = 120000, BOUNCE_MS = 800, PAGE_WAIT_MS = 3000, RELOAD_MS = 700, LOOP_MS = 60;
   const MAX_HOPS = 20, MAX_VERIFY = 2;
 
   const SOLD_OUT = /已售完|售完|無票|暫無|sold\s*out/i;
@@ -54,7 +54,6 @@
     return (h ? `${h}:${pad(m)}` : m) + ':' + pad(s % 60);
   }
 
-  // ---------- 動態判斷目前頁面 ----------
   function getPage() {
     const p = location.pathname;
     if (p.startsWith('/ticket/ticket/')) return 'ticket';
@@ -88,7 +87,6 @@
     else el.click();
   };
 
-  // ---------- 頁面資料掃描與各頁動作 ----------
   function getGameBtns() {
     const btns = qsa('[data-href*="/ticket/area/"], a[href*="/ticket/area/"], [data-href*="/ticket/verify/"], a[href*="/ticket/verify/"]');
     return btns.length ? btns : qsa('a, button, [data-href], input[type=button], input[type=submit]').filter((e) => visible(e) && BUY_RE.test(norm(e.textContent || e.value)));
@@ -133,7 +131,7 @@
   function actDetail() {
     const evId = location.pathname.split('/')[3] || '';
     const a = (evId && qs(`a[href*="/activity/game/${evId}"]`)) || qs('a[href*="/activity/game/"]');
-    if (a && visible(a)) { goOrClick(a); return 'nav'; }
+    if (a) { goOrClick(a); return 'nav'; }
     if (!tabExpanded) {
       const tab = qs('li.buy a, a[href="#gameList"]');
       if (tab && visible(tab)) {
@@ -253,7 +251,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>拓元定時購票 v3.6</span><button id="min">—</button></div>
+        <div class="head"><span>拓元定時購票 v3.8</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -262,7 +260,7 @@
           <label>票區／票種選擇<span class="row"><select id="area_sel"></select><button id="re_area">↻</button></span><input id="area_custom" class="sub" placeholder="票區關鍵字，逗號分隔"></label>
           <label>張數 (預設 4 張)<input id="qty" type="number" min="1" max="10" value="4"></label>
           <label>同行者姓名 (第 2~4 張)<div class="grid3"><input id="n2" placeholder="第2張"><input id="n3" placeholder="第3張"><input id="n4" placeholder="第4張"></div></label>
-          <label class="chk"><input id="f5" type="checkbox" checked> 到時間先 F5 重新整理</label>
+          <label class="chk"><input id="f5" type="checkbox" checked> 到時間／已售完時自動 F5 刷票</label>
           <label class="chk"><input id="auto_cap" type="checkbox" checked> 驗證碼輸滿 4 碼自動按「確認張數」</label>
           <div class="btns"><button id="start" class="pri">開始</button><button id="cancel">取消</button></div>
           <div id="status">尚未開始</div>
@@ -333,7 +331,8 @@
         if (id !== runId) return;
       }
 
-      const isPoll = page === 'detail' || page === 'game';
+      // detail、game 與 area 皆支援未開賣／已售完自動重整刷釋票
+      const isPoll = page === 'detail' || page === 'game' || page === 'area';
       let deadline = Date.now() + (isPoll ? PAGE_WAIT_MS : RETRY_MS);
       say(`執行中 (${PAGE_NAME[page]})...`);
 
@@ -341,21 +340,21 @@
         if (page === 'detail') {
           if (actGame(c)) {
             state(Object.assign({}, cur, { hops: hops + 1, from: page }));
-            say(`已點選場次，前往下一頁... (第 ${hops + 1} 次)`);
-            await sleep(600);
+            say(`已點選場次，等待頁面跳轉... (第 ${hops + 1} 次)`);
+            await sleep(2500);
             continue;
           }
           const det = actDetail();
-          if (det === 'expanded') {
-            say('已展開場次列表，等待載入按鈕...');
-            deadline = Date.now() + PAGE_WAIT_MS;
-            await sleep(200);
-            continue;
-          }
           if (det === 'nav') {
             state(Object.assign({}, cur, { hops: hops + 1, from: page }));
             say('前往場次列表頁...');
-            await sleep(600);
+            await sleep(2500);
+            continue;
+          }
+          if (det === 'expanded') {
+            say('已展開場次列表，等待按鈕出現...');
+            deadline = Date.now() + PAGE_WAIT_MS;
+            await sleep(300);
             continue;
           }
         } else {
@@ -371,8 +370,8 @@
               return say(`✅ 已選 ${r} 張並勾選同意！請輸入 4 碼驗證碼` + ($('#auto_cap').checked ? ' (輸滿自動送出)' : ''));
             }
             state(Object.assign({}, cur, { hops: hops + 1, from: page }));
-            say(`已點擊，前往下一頁... (第 ${hops + 1} 次)`);
-            await sleep(600);
+            say(`已點擊，等待頁面跳轉... (第 ${hops + 1} 次)`);
+            await sleep(2500);
             continue;
           }
         }
@@ -380,11 +379,11 @@
       }
 
       if (id === runId) {
-        const hint = { detail: '找不到「立即訂購」', game: '找不到可買場次', area: '找不到有票票區', ticket: '找不到可選張數' }[page];
+        const hint = { detail: '找不到「立即訂購」', game: '找不到可買場次', area: '目前票區皆已售完', ticket: '找不到可選張數' }[page];
         if (isPoll && Date.now() < cur.until) {
           const n = (cur.reloads || 0) + 1;
           state(Object.assign({}, cur, { reloads: n }));
-          say(`${hint} → 重新整理 (第 ${n} 次)...`);
+          say(`${hint} → 重新整理刷票 (第 ${n} 次)...`);
           await sleep(RELOAD_MS);
           if (id === runId) location.reload();
           return;
