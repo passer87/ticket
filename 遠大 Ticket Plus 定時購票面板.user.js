@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         遠大 Ticket Plus 定時購票面板
 // @namespace    local.ticketplus.timed
-// @version      4.7
-// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、避開文化幣勾選同意並自動下一步
+// @version      4.8
+// @description  支援票區一覽點擊與直接選張數雙模式、票區與場次下拉選單、避開身障席、選填購票序號、避開文化幣勾選同意並自動下一步
 // @match        https://ticketplus.com.tw/*
 // @match        https://*.ticketplus.com.tw/*
 // @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/%E9%81%A0%E5%A4%A7%20Ticket%20Plus%20%E5%AE%9A%E6%99%82%E8%B3%BC%E7%A5%A8%E9%9D%A2%E6%9D%BF.user.js
@@ -18,7 +18,7 @@
   const RETRY_MS = 30000, PAGE_WAIT_MS = 3500, RELOAD_MS = 800, RUN_WIN_MS = 120000, LOOP_MS = 80;
   const MAX_HOPS = 15, MAX_VERIFY = 2;
 
-  const SOLD_OUT = /已售完|售完|無票|暫無|sold\s*out/i;
+  const SOLD_OUT = /已售完|售完|無票|暫無|剩餘\s*0(?!\d)|sold\s*out/i;
   const WHEELCHAIR = /身心障礙|身障|輪椅|陪同/i;
   const NEXT_RE = /^(下一步|確認張數|立即訂購|確認訂購|確認|結帳|送出)$/;
   const OK_RE = /^(確定|確認|是|OK|Confirm)$/i;
@@ -82,6 +82,19 @@
   const plusButtons = () => innermost(qsa(CLICKABLE).filter((e) => visible(e) && !inNav(e) &&
     (e.querySelector('[class*="mdi-plus"]') || /^[+＋]$/.test(norm(e.textContent)) || /增加|plus|add/i.test(e.getAttribute('aria-label') || ''))));
 
+  // 抓取「票區一覽」的可點擊票區方框（如：全區 熱賣中 NT.3,800）
+  function zoneCards() {
+    const candidates = qsa('.area-item, .zone-item, .ticket-area-item, .v-list-item, .v-card, [class*="area"], [class*="zone"], tr, li, div').filter((el) => {
+      if (!visible(el) || inNav(el) || isDisabled(el)) return false;
+      if (el.querySelector('input, select, button.v-btn')) return false;
+      const t = norm(el.textContent);
+      if (t.length < 4 || t.length > 90 || !PRICE_RE.test(t)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 150 && r.height >= 28 && r.height <= 95;
+    });
+    return innermost(candidates);
+  }
+
   function listGames() {
     return [...new Set(sessionRows().map((r) => {
       const c = r.cloneNode(true);
@@ -107,7 +120,8 @@
     const all = plusButtons();
     const fromHdr = qsa('.v-expansion-panel-header').filter((e) => visible(e) && !inNav(e)).map((h) => cleanArea(h.textContent)).filter((t) => t && !WHEELCHAIR.test(t));
     const fromBtn = all.map((b) => areaRowText(b, [], all)).filter(Boolean).map(cleanArea).filter(Boolean);
-    return [...new Set([...fromHdr, ...fromBtn])];
+    const fromZones = zoneCards().map((z) => cleanArea(z.textContent)).filter((t) => t && !WHEELCHAIR.test(t));
+    return [...new Set([...fromHdr, ...fromBtn, ...fromZones])];
   }
 
   function actActivity(c) {
@@ -119,6 +133,22 @@
       if (btn) { btn.click(); return true; }
     }
     return false;
+  }
+
+  function actSelectZone(c) {
+    const isAny = !c.areaMode || c.areaMode === '__ANY__';
+    const kw = c.areaMode === '__CUSTOM__' ? kws(c.areaCustom) : (!isAny ? [c.areaMode] : []);
+    for (const card of zoneCards()) {
+      const t = norm(card.textContent);
+      if (SOLD_OUT.test(t)) continue;
+      if (!kw.length && WHEELCHAIR.test(t)) continue;
+      if (matchAny(cleanArea(t), kw) || matchAny(t, kw)) {
+        card.scrollIntoView({ block: 'center', behavior: 'instant' });
+        card.click();
+        return cleanArea(t);
+      }
+    }
+    return null;
   }
 
   function actVerify(c) {
@@ -173,7 +203,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>遠大定時購票 v4.5</span><button id="min">—</button></div>
+        <div class="head"><span>遠大定時購票 v4.8</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -218,13 +248,13 @@
     async function runLoop(id, c) {
       const st0 = state() || { mode: 'running', until: Date.now() + RUN_WIN_MS };
       let { hops = 0, reloads = 0, verifyTries = 0 } = st0;
-      let curPg = null, since = Date.now(), clicks = 0, expanded = false, s1 = false, s2 = false;
+      let curPg = null, since = Date.now(), clicks = 0, expanded = false, s1 = false, s2 = false, zoneClicked = false;
       say('執行中...');
 
       while (id === runId) {
         const pg = pageOf();
         $('#where').textContent = '目前頁面: ' + PAGE_NAME[pg];
-        if (pg !== curPg) { curPg = pg; since = Date.now(); clicks = 0; expanded = s1 = s2 = false; }
+        if (pg !== curPg) { curPg = pg; since = Date.now(); clicks = 0; expanded = s1 = s2 = zoneClicked = false; }
         const elapsed = Date.now() - since;
 
         if (pg === 'home') {
@@ -255,7 +285,22 @@
             say(`已送出序號驗證 (第 ${verifyTries} 次)...`);
             await sleep(600); continue;
           }
+
           const plusList = plusButtons();
+
+          // 模式 A：頁面為「票區一覽」，尚無 + 按鈕且有票區方框
+          if (!plusList.length && !zoneClicked && zoneCards().length) {
+            const picked = actSelectZone(c);
+            if (picked) {
+              zoneClicked = true;
+              say(`已點擊票區：${picked}...`);
+              since = Date.now();
+              await sleep(450);
+              continue;
+            }
+          }
+
+          // 模式 B：選張數頁面，有 + 按鈕可點擊
           if (clicks < c.quantity && plusList.length) {
             const isAny = !c.areaMode || c.areaMode === '__ANY__';
             const kw = c.areaMode === '__CUSTOM__' ? kws(c.areaCustom) : (!isAny ? [c.areaMode] : []);
@@ -265,7 +310,7 @@
               const hdr = qsa('.v-expansion-panel-header').find((h) => visible(h) && !inNav(h) && !SOLD_OUT.test(h.textContent) && !(isAny && WHEELCHAIR.test(h.textContent)) && (!kw.length || kw.some((k) => h.textContent.includes(k))) && h.getAttribute('aria-expanded') !== 'true');
               if (hdr) { hdr.click(); expanded = true; await sleep(250); }
             }
-          } else {
+          } else if (clicks >= c.quantity || (!plusList.length && !zoneCards().length)) {
             if (checkAgree()) { say('已打勾閱讀並同意...'); await sleep(200); continue; }
             if (!$('#auto_next').checked) { say('已完成選擇，請手動按下一步'); return finish(); }
 
