@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         遠大 Ticket Plus 定時購票面板
 // @namespace    local.ticketplus.timed
-// @version      4.6
-// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、避開文化幣勾選同意並自動下一步
+// @version      4.5
+// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、避開文化幣勾選同意並自動下一步
 // @match        https://ticketplus.com.tw/*
 // @match        https://*.ticketplus.com.tw/*
 // @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/%E9%81%A0%E5%A4%A7%20Ticket%20Plus%20%E5%AE%9A%E6%99%82%E8%B3%BC%E7%A5%A8%E9%9D%A2%E6%9D%BF.user.js
@@ -25,7 +25,6 @@
   const PRICE_RE = /(NT\$|NT\.|NTD|\$|＄)\s*\d|\d[\d,]*\s*元/;
   const CLICKABLE = 'button, .v-btn:not(a)';
 
-  // ---------- 核心精簡工具 ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const pad = (n) => String(n).padStart(2, '0');
@@ -65,7 +64,6 @@
   };
   const PAGE_NAME = { activity: '活動場次頁', order: '選票區／確認頁', home: '首頁／其他頁面' };
 
-  // ---------- 彈窗自動確認 ----------
   const origConfirm = window.confirm.bind(window);
   window.confirm = (msg) => {
     const st = state();
@@ -80,7 +78,6 @@
     return false;
   }
 
-  // ---------- 頁面掃描與自動化 ----------
   const sessionRows = () => qsa('.sesstion-item, .session-item').filter(visible);
   const plusButtons = () => innermost(qsa(CLICKABLE).filter((e) => visible(e) && !inNav(e) &&
     (e.querySelector('[class*="mdi-plus"]') || /^[+＋]$/.test(norm(e.textContent)) || /增加|plus|add/i.test(e.getAttribute('aria-label') || ''))));
@@ -111,22 +108,6 @@
     const fromHdr = qsa('.v-expansion-panel-header').filter((e) => visible(e) && !inNav(e)).map((h) => cleanArea(h.textContent)).filter((t) => t && !WHEELCHAIR.test(t));
     const fromBtn = all.map((b) => areaRowText(b, [], all)).filter(Boolean).map(cleanArea).filter(Boolean);
     return [...new Set([...fromHdr, ...fromBtn])];
-  }
-
-  function fillNames(c) {
-    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
-    if (!names.length) return 0;
-    const targets = qsa('input[type="text"], input:not([type])').filter((inp) => {
-      if (!visible(inp) || inNav(inp) || inp.disabled || inp.readOnly || inp.value.trim()) return false;
-      const attr = `${inp.id} ${inp.name} ${inp.placeholder}`.toLowerCase();
-      const lbl = norm((inp.closest('.v-input, tr, .form-group, .row, li, div') || {}).textContent).toLowerCase();
-      if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|mobile|email|mail|idcard|identity|passport/.test(attr)) return false;
-      if (/手機|電話|信箱|email|身分證|護照|序號|優惠|驗證/.test(lbl)) return false;
-      return /name|姓名|持票人|購買人|參加人/.test(attr + ' ' + lbl);
-    });
-    let count = 0;
-    targets.forEach((inp, i) => { if (names[i]) { setInputVal(inp, names[i]); count++; } });
-    return count;
   }
 
   function actActivity(c) {
@@ -184,7 +165,7 @@
         label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#555}
         input,select{font-size:13px;padding:5px 6px;border:1px solid #bbb;border-radius:6px;color:#222;background:#fff}
         .row{display:flex;gap:5px}.row select{flex:1;min-width:0;text-overflow:ellipsis}.row button{padding:4px 9px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer}
-        .sub{margin-top:3px;display:none}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.grid3 input{width:100%;font-size:12px;padding:4px 5px}
+        .sub{margin-top:3px;display:none}
         .chk{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:#222;cursor:pointer}.chk input{width:15px;height:15px;accent-color:var(--c)}
         .btns{display:flex;gap:8px;margin-top:2px}.btns button{flex:1;padding:7px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer;font-size:14px;font-weight:bold}
         .btns .pri{background:var(--c);border-color:var(--c);color:#fff}
@@ -192,7 +173,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>遠大定時購票 v4.4</span><button id="min">—</button></div>
+        <div class="head"><span>遠大定時購票 v4.5</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -200,7 +181,6 @@
           <label>購票序號 / 驗證碼 (選填)<input id="presale_code" placeholder="無序號請留空"></label>
           <label>票區／票種選擇<span class="row"><select id="area_sel"></select><button id="re_area">↻</button></span><input id="area_custom" class="sub" placeholder="票區關鍵字，逗號分隔"></label>
           <label>張數 (預設 4 張)<input id="qty" type="number" min="1" max="10" value="4"></label>
-          <label>同行者姓名 (第 2~4 張)<div class="grid3"><input id="n2" placeholder="第2張"><input id="n3" placeholder="第3張"><input id="n4" placeholder="第4張"></div></label>
           <label class="chk"><input id="f5" type="checkbox"> 到時間先 F5 重新整理</label>
           <label class="chk"><input id="auto_next" type="checkbox" checked> 自動勾選同意並按「下一步」</label>
           <div class="btns"><button id="start" class="pri">開始</button><button id="cancel">取消</button></div>
@@ -211,11 +191,11 @@
 
     const $ = (s) => root.querySelector(s);
     const say = (t) => { $('#status').textContent = t; };
-    const LOCK_IDS = ['#time', '#game_sel', '#game_custom', '#re_game', '#presale_code', '#area_sel', '#area_custom', '#re_area', '#qty', '#n2', '#n3', '#n4', '#f5', '#start'];
+    const LOCK_IDS = ['#time', '#game_sel', '#game_custom', '#re_game', '#presale_code', '#area_sel', '#area_custom', '#re_area', '#qty', '#f5', '#start'];
     const setBusy = (b) => LOCK_IDS.forEach((s) => { $(s).disabled = b; });
     const finish = () => { state(null); setBusy(false); };
 
-    const saved = Object.assign({ time: '', gameMode: '__ANY__', gameCustom: '', presaleCode: '', areaMode: '__ANY__', areaCustom: '', quantity: 4, companionNames: ['', '', ''], reload: false, autoNext: true }, cfg());
+    const saved = Object.assign({ time: '', gameMode: '__ANY__', gameCustom: '', presaleCode: '', areaMode: '__ANY__', areaCustom: '', quantity: 4, reload: false, autoNext: true }, cfg());
 
     const toggleSub = () => {
       $('#game_custom').style.display = $('#game_sel').value === '__CUSTOM__' ? 'block' : 'none';
@@ -286,8 +266,6 @@
               if (hdr) { hdr.click(); expanded = true; await sleep(250); }
             }
           } else {
-            const filled = fillNames(c);
-            if (filled) { say(`已自動填入 ${filled} 位同行者姓名...`); await sleep(180); continue; }
             if (checkAgree()) { say('已打勾閱讀並同意...'); await sleep(200); continue; }
             if (!$('#auto_next').checked) { say('已完成選擇，請手動按下一步'); return finish(); }
 
@@ -298,7 +276,7 @@
             }
             if (next && !s2 && !plusList.length) {
               s2 = true; next.click(); setTimeout(clickModalOk, 200);
-              say('🎉 已於聯絡人頁按下一步！請接手結帳'); return finish();
+              say('🎉 已成功保留票券！請慢慢填寫資料完成結帳'); return finish();
             }
           }
           if (elapsed > RETRY_MS) { say('結束: 等待逾時或已完成'); return finish(); }
@@ -327,18 +305,15 @@
       return {
         time: $('#time').value, gameMode: $('#game_sel').value || '__ANY__', gameCustom: $('#game_custom').value.trim(),
         presaleCode: $('#presale_code').value.trim(), areaMode: $('#area_sel').value || '__ANY__', areaCustom: $('#area_custom').value.trim(),
-        quantity, companionNames: [$('#n2').value.trim(), $('#n3').value.trim(), $('#n4').value.trim()],
-        reload: $('#f5').checked, autoNext: $('#auto_next').checked
+        quantity, reload: $('#f5').checked, autoNext: $('#auto_next').checked
       };
     };
 
-    // 初始化表單數值
     const st = state(), running = st?.mode === 'running' && Date.now() < st.until, validT = saved.time && new Date(saved.time) > Date.now();
     $('#where').textContent = '目前頁面: ' + PAGE_NAME[pageOf()];
     $('#time').value = (running || validT) ? (saved.time || defaultTime()) : defaultTime();
     $('#game_custom').value = saved.gameCustom; $('#presale_code').value = saved.presaleCode; $('#area_custom').value = saved.areaCustom;
     $('#qty').value = saved.quantity; $('#f5').checked = !!saved.reload; $('#auto_next').checked = saved.autoNext !== false;
-    ['#n2', '#n3', '#n4'].forEach((s, i) => { $(s).value = (saved.companionNames || [])[i] || ''; });
     refreshGames(); refreshAreas();
 
     $('#game_sel').onchange = $('#area_sel').onchange = toggleSub;
