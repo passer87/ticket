@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KKTIX 定時搶票面板
 // @namespace    local.kktix.timed
-// @version      4.2
+// @version      4.5
 // @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、三階段接力自動勾選同意並下一步
 // @match        https://kktix.com/*
 // @match        https://*.kktix.com/*
