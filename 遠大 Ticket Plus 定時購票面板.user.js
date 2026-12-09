@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         遠大 Ticket Plus 定時購票面板
 // @namespace    local.ticketplus.timed
-// @version      4.8
+// @version      4.9
 // @description  支援票區一覽點擊與直接選張數雙模式、票區與場次下拉選單、避開身障席、選填購票序號、避開文化幣勾選同意並自動下一步
 // @match        https://ticketplus.com.tw/*
 // @match        https://*.ticketplus.com.tw/*
@@ -82,17 +82,26 @@
   const plusButtons = () => innermost(qsa(CLICKABLE).filter((e) => visible(e) && !inNav(e) &&
     (e.querySelector('[class*="mdi-plus"]') || /^[+＋]$/.test(norm(e.textContent)) || /增加|plus|add/i.test(e.getAttribute('aria-label') || ''))));
 
-  // 抓取「票區一覽」的可點擊票區方框（如：全區 熱賣中 NT.3,800）
+  // 從價格標籤往上找「票區一覽」整列可點擊的外框（如：全區 熱賣中 NT.3,800）
   function zoneCards() {
-    const candidates = qsa('.area-item, .zone-item, .ticket-area-item, .v-list-item, .v-card, [class*="area"], [class*="zone"], tr, li, div').filter((el) => {
-      if (!visible(el) || inNav(el) || isDisabled(el)) return false;
-      if (el.querySelector('input, select, button.v-btn')) return false;
-      const t = norm(el.textContent);
-      if (t.length < 4 || t.length > 90 || !PRICE_RE.test(t)) return false;
-      const r = el.getBoundingClientRect();
-      return r.width >= 150 && r.height >= 28 && r.height <= 95;
-    });
-    return innermost(candidates);
+    const cards = new Set();
+    const leaves = qsa('div, span, p, td, li, a').filter((el) => visible(el) && !inNav(el) && el.children.length === 0 && PRICE_RE.test(norm(el.textContent)));
+    for (const leaf of leaves) {
+      let best = null;
+      for (let cur = leaf.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+        if (inNav(cur) || cur.querySelector('input, select')) break;
+        const t = norm(cur.textContent);
+        if (t.length > 100) break;
+        if ((t.match(/(NT\$|NT\.|NTD|\$|＄)\s*\d|\d[\d,]*\s*元/g) || []).length > 1) break;
+        const r = cur.getBoundingClientRect();
+        if (r.width >= 180 && r.height >= 28 && r.height <= 110) {
+          best = cur;
+          if (getComputedStyle(cur).cursor === 'pointer') break;
+        }
+      }
+      if (best && !isDisabled(best)) cards.add(best);
+    }
+    return [...cards];
   }
 
   function listGames() {
@@ -144,7 +153,7 @@
       if (!kw.length && WHEELCHAIR.test(t)) continue;
       if (matchAny(cleanArea(t), kw) || matchAny(t, kw)) {
         card.scrollIntoView({ block: 'center', behavior: 'instant' });
-        card.click();
+        card.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         return cleanArea(t);
       }
     }
@@ -203,7 +212,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>遠大定時購票 v4.8</span><button id="min">—</button></div>
+        <div class="head"><span>遠大定時購票 v4.9</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -248,13 +257,13 @@
     async function runLoop(id, c) {
       const st0 = state() || { mode: 'running', until: Date.now() + RUN_WIN_MS };
       let { hops = 0, reloads = 0, verifyTries = 0 } = st0;
-      let curPg = null, since = Date.now(), clicks = 0, expanded = false, s1 = false, s2 = false, zoneClicked = false;
+      let curPg = null, since = Date.now(), clicks = 0, expanded = false, s1 = false, s2 = false;
       say('執行中...');
 
       while (id === runId) {
         const pg = pageOf();
         $('#where').textContent = '目前頁面: ' + PAGE_NAME[pg];
-        if (pg !== curPg) { curPg = pg; since = Date.now(); clicks = 0; expanded = s1 = s2 = zoneClicked = false; }
+        if (pg !== curPg) { curPg = pg; since = Date.now(); clicks = 0; expanded = s1 = s2 = false; }
         const elapsed = Date.now() - since;
 
         if (pg === 'home') {
@@ -287,15 +296,14 @@
           }
 
           const plusList = plusButtons();
+          const zones = !plusList.length ? zoneCards() : [];
 
-          // 模式 A：頁面為「票區一覽」，尚無 + 按鈕且有票區方框
-          if (!plusList.length && !zoneClicked && zoneCards().length) {
+          // 模式 A：頁面為「票區一覽」，點擊有票票區方框
+          if (!plusList.length && zones.length) {
             const picked = actSelectZone(c);
             if (picked) {
-              zoneClicked = true;
               say(`已點擊票區：${picked}...`);
-              since = Date.now();
-              await sleep(450);
+              await sleep(350);
               continue;
             }
           }
@@ -310,7 +318,7 @@
               const hdr = qsa('.v-expansion-panel-header').find((h) => visible(h) && !inNav(h) && !SOLD_OUT.test(h.textContent) && !(isAny && WHEELCHAIR.test(h.textContent)) && (!kw.length || kw.some((k) => h.textContent.includes(k))) && h.getAttribute('aria-expanded') !== 'true');
               if (hdr) { hdr.click(); expanded = true; await sleep(250); }
             }
-          } else if (clicks >= c.quantity || (!plusList.length && !zoneCards().length)) {
+          } else if (clicks >= c.quantity || (!plusList.length && !zones.length)) {
             if (checkAgree()) { say('已打勾閱讀並同意...'); await sleep(200); continue; }
             if (!$('#auto_next').checked) { say('已完成選擇，請手動按下一步'); return finish(); }
 
