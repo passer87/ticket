@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         拓元 Tixcraft 定時購票面板
 // @namespace    local.tixcraft.timed
-// @version      4.2
-// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、預填同行者姓名(預設4張)、驗證碼輸滿4碼自動送出
+// @version      4.3
+// @description  票區與場次下拉選單、避開身障席、選填購票序號(含自動確認彈窗)、驗證碼輸滿4碼自動送出
 // @match        https://tixcraft.com/*
 // @match        https://*.tixcraft.com/*
 // @updateURL    https://raw.githubusercontent.com/passer87/ticket/main/%E6%8B%93%E5%85%83%20Tixcraft%20%E5%AE%9A%E6%99%82%E8%B3%BC%E7%A5%A8%E9%9D%A2%E6%9D%BF.user.js
@@ -112,28 +112,10 @@
   const cleanArea = (t) => norm(t).replace(/熱賣中|已售完|售完|剩餘\s*\d+|sold\s*out/gi, '').replace(/\s+/g, ' ').trim();
   const listAreas = () => [...new Set(getAreaLinks().map((a) => cleanArea(a.textContent)).filter(Boolean))];
 
-  function fillNames(c) {
-    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
-    if (!names.length) return 0;
-    const targets = qsa('input[type="text"], input:not([type])').filter((inp) => {
-      if (!visible(inp) || inp.disabled || inp.readOnly || inp.value.trim()) return false;
-      const attr = `${inp.id} ${inp.name} ${inp.placeholder}`.toLowerCase();
-      const lbl = norm((inp.closest('tr, .form-group, .row, li, div') || {}).textContent).toLowerCase();
-      if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|email|idcard|identity/.test(attr)) return false;
-      return /name|姓名|持票人|購買人/.test(attr + ' ' + lbl);
-    });
-    let count = 0;
-    targets.forEach((inp, i) => { if (names[i]) { setInputVal(inp, names[i]); count++; } });
-    return count;
-  }
-
   let tabClickedAt = 0;
   function actDetail() {
-    // 場次按鈕已出現在畫面上時，不再點「立即購票」
     if (getGameBtns().length > 0) return false;
-
     const now = Date.now();
-    // 第一次先點擊「立即購票」Tab（不直接跳網址，避免打斷原本的 AJAX 展開）
     if (!tabClickedAt) {
       const tab = qs('li.buy a, a[href="#gameList"], a[href*="/activity/game/"]');
       if (tab && visible(tab)) {
@@ -142,10 +124,8 @@
         return 'clicked';
       }
     }
-
-    // 若點擊 Tab 超過 1.8 秒仍未跳轉也未展開場次表，強制改走直接網址跳轉
     if (tabClickedAt && now - tabClickedAt > 1800) {
-      tabClickedAt = now + 99999; // 防止重複執行
+      tabClickedAt = now + 99999;
       const evId = location.pathname.split('/')[3] || '';
       if (evId) {
         location.href = `${location.origin}/activity/game/${evId}`;
@@ -225,7 +205,6 @@
       const n = Math.min(c.quantity, Math.max(...nums));
       sel.value = String(n);
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      setTimeout(() => fillNames(c), 100);
 
       const agree = qs('#TicketForm_agree');
       if (agree && !agree.checked) { agree.click(); agree.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -255,7 +234,7 @@
         label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#555}
         input,select{font-size:13px;padding:5px 6px;border:1px solid #bbb;border-radius:6px;color:#222;background:#fff}
         .row{display:flex;gap:5px}.row select{flex:1;min-width:0;text-overflow:ellipsis}.row button{padding:4px 9px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer}
-        .sub{margin-top:3px;display:none}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.grid3 input{width:100%;font-size:12px;padding:4px 5px}
+        .sub{margin-top:3px;display:none}
         .chk{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:#222;cursor:pointer}.chk input{width:15px;height:15px;accent-color:var(--c)}
         .btns{display:flex;gap:8px;margin-top:2px}.btns button{flex:1;padding:7px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer;font-size:14px;font-weight:bold}
         .btns .pri{background:var(--c);border-color:var(--c);color:#fff}
@@ -263,7 +242,7 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>拓元定時購票 v4.2</span><button id="min">—</button></div>
+        <div class="head"><span>拓元定時購票 v4.3</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
@@ -271,7 +250,6 @@
           <label>購票序號 (選填，無則跳過)<input id="presale_code" placeholder="無序號請留空"></label>
           <label>票區／票種選擇<span class="row"><select id="area_sel"></select><button id="re_area">↻</button></span><input id="area_custom" class="sub" placeholder="票區關鍵字，逗號分隔"></label>
           <label>張數 (預設 4 張)<input id="qty" type="number" min="1" max="10" value="4"></label>
-          <label>同行者姓名 (第 2~4 張)<div class="grid3"><input id="n2" placeholder="第2張"><input id="n3" placeholder="第3張"><input id="n4" placeholder="第4張"></div></label>
           <label class="chk"><input id="f5" type="checkbox" checked> 到時間／已售完時自動 F5 刷票</label>
           <label class="chk"><input id="auto_cap" type="checkbox" checked> 驗證碼輸滿 4 碼自動按「確認張數」</label>
           <div class="btns"><button id="start" class="pri">開始</button><button id="cancel">取消</button></div>
@@ -282,11 +260,11 @@
 
     const $ = (s) => qs(s, root);
     const say = (t) => { $('#status').textContent = t; };
-    const LOCK_IDS = ['#time', '#game_sel', '#game_custom', '#re_game', '#presale_code', '#area_sel', '#area_custom', '#re_area', '#qty', '#n2', '#n3', '#n4', '#f5', '#start'];
+    const LOCK_IDS = ['#time', '#game_sel', '#game_custom', '#re_game', '#presale_code', '#area_sel', '#area_custom', '#re_area', '#qty', '#f5', '#start'];
     const setBusy = (b) => LOCK_IDS.forEach((s) => { $(s).disabled = b; });
     const finish = () => { state(null); setBusy(false); };
 
-    const saved = Object.assign({ time: '', gameMode: '__ANY__', gameCustom: '', presaleCode: '', areaMode: '__ANY__', areaCustom: '', quantity: 4, companionNames: ['', '', ''], reload: true, autoCap: true }, cfg());
+    const saved = Object.assign({ time: '', gameMode: '__ANY__', gameCustom: '', presaleCode: '', areaMode: '__ANY__', areaCustom: '', quantity: 4, reload: true, autoCap: true }, cfg());
 
     const toggleSub = () => {
       $('#game_custom').style.display = $('#game_sel').value === '__CUSTOM__' ? 'block' : 'none';
@@ -314,8 +292,7 @@
       $('#where').textContent = '目前頁面: ' + PAGE_NAME[page];
 
       if (page === 'checkout') {
-        const n = fillNames(c);
-        say(n ? `🎉 已進入結帳頁並填入 ${n} 位姓名，請完成付款！` : '🎉 已進入結帳流程，請完成付款！');
+        say('🎉 已成功保留票券並進入結帳流程！請慢慢填寫資料完成付款');
         return finish();
       }
 
@@ -422,8 +399,7 @@
       return {
         time: $('#time').value, gameMode: $('#game_sel').value || '__ANY__', gameCustom: $('#game_custom').value.trim(),
         presaleCode: $('#presale_code').value.trim(), areaMode: $('#area_sel').value || '__ANY__', areaCustom: $('#area_custom').value.trim(),
-        quantity, companionNames: [$('#n2').value.trim(), $('#n3').value.trim(), $('#n4').value.trim()],
-        reload: $('#f5').checked, autoCap: $('#auto_cap').checked
+        quantity, reload: $('#f5').checked, autoCap: $('#auto_cap').checked
       };
     };
 
@@ -432,7 +408,6 @@
     $('#time').value = (running || validT) ? (saved.time || defaultTime()) : defaultTime();
     $('#game_custom').value = saved.gameCustom; $('#presale_code').value = saved.presaleCode; $('#area_custom').value = saved.areaCustom;
     $('#qty').value = saved.quantity; $('#f5').checked = saved.reload !== false; $('#auto_cap').checked = saved.autoCap !== false;
-    ['#n2', '#n3', '#n4'].forEach((s, i) => { $(s).value = (saved.companionNames || [])[i] || ''; });
     refreshGames(); refreshAreas();
 
     $('#game_sel').onchange = $('#area_sel').onchange = toggleSub;
