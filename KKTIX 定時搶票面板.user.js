@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         KKTIX 定時搶票面板
 // @namespace    local.kktix.timed
-// @version      4.4
-// @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、預填同行者姓名(預設4張)、三階段接力自動勾選同意並下一步
+// @version      4.2
+// @description  票種下拉選單與關鍵字、避開身障席、選填購票序號/問答、三階段接力自動勾選同意並下一步
 // @match        https://kktix.com/*
 // @match        https://*.kktix.com/*
 // @match        https://*.kktix.cc/*
@@ -22,7 +22,6 @@
   const WHEELCHAIR = /身障|身心障礙|輪椅|陪同/i;
   const OK_RE = /^(確定|確認|我知道了|同意|是|OK|Confirm)$/i;
 
-  // ---------- 核心精簡工具 ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const pad = (n) => String(n).padStart(2, '0');
@@ -54,7 +53,6 @@
     return (h ? `${h}:${pad(m)}` : m) + ':' + pad(s % 60);
   }
 
-  // ---------- 彈窗自動確認與階段識別 ----------
   const origConfirm = window.confirm.bind(window);
   window.confirm = (msg) => {
     const st = state();
@@ -80,7 +78,6 @@
   }
   const STAGE_NAME = { 1: '活動介紹頁 (階段1)', 2: '選擇票種頁 (階段2)', 3: '填寫表單頁 (階段3)' };
 
-  // ---------- 票種掃描與選票 ----------
   function listTickets() {
     return qsa('div.ticket-unit, tr.ticket-unit, .display-table-row').map((unit) => {
       const el = qs('.ticket-name, td.name', unit);
@@ -102,7 +99,6 @@
     return null;
   }
 
-  // ---------- 購票序號 / 問答與同行者姓名 ----------
   function fillPresaleOrQuestion(c) {
     const code = (c.presaleCode || '').trim();
     if (!code) return false;
@@ -119,23 +115,6 @@
     return true;
   }
 
-  function fillNames(c) {
-    const names = (c.companionNames || []).map((n) => n.trim()).filter(Boolean);
-    if (!names.length) return 0;
-    const targets = qsa('input[type="text"], input:not([type])').filter((inp) => {
-      if (!visible(inp) || inp.disabled || inp.readOnly || inp.closest('#' + HOST_ID) || inp.value.trim()) return false;
-      const attr = `${inp.id} ${inp.name} ${inp.placeholder} ${inp.getAttribute('ng-model') || ''}`.toLowerCase();
-      const lbl = norm((inp.closest('.form-group, .control-group, tr, .row, li, div') || {}).textContent).toLowerCase();
-      if (/verify|captcha|checkcode|promo|coupon|code|phone|tel|mobile|email|mail|idcard|identity|passport/.test(attr)) return false;
-      if (/手機|電話|信箱|email|身分證|護照|序號|優惠|驗證/.test(lbl)) return false;
-      return /name|姓名|持票人|購買人|參加人|attendee/.test(attr + ' ' + lbl);
-    });
-    let count = 0;
-    targets.forEach((inp, i) => { if (names[i]) { setInputVal(inp, names[i]); count++; } });
-    return count;
-  }
-
-  // ---------- 同意條款與送出按鈕 ----------
   let agreeTries = 0;
   function findAgreeChk() {
     const byId = qs('#person_agree_terms');
@@ -181,7 +160,7 @@
         label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#555}
         input,select{font-size:13px;padding:5px 6px;border:1px solid #bbb;border-radius:6px;color:#222;background:#fff}
         .row{display:flex;gap:5px}.row select{flex:1;min-width:0;text-overflow:ellipsis}.row button{padding:4px 9px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer}
-        .sub{margin-top:3px;display:none}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.grid3 input{width:100%;font-size:12px;padding:4px 5px}
+        .sub{margin-top:3px;display:none}
         .chk{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:#222;cursor:pointer}.chk input{width:15px;height:15px;accent-color:var(--c)}
         .btns{display:flex;gap:8px;margin-top:2px}.btns button{flex:1;padding:7px;border-radius:6px;border:1px solid #bbb;background:#f3f3f3;cursor:pointer;font-size:14px;font-weight:bold}
         .btns .pri{background:var(--c);border-color:var(--c);color:#fff}
@@ -189,14 +168,13 @@
         #status{font-size:12px;color:#333;background:#f6f6f6;border-radius:6px;padding:6px 8px;min-height:32px;word-break:break-all}#where{font-size:11px;color:#888}
       </style>
       <div class="panel">
-        <div class="head"><span>KKTIX 三階段搶票 v4.1</span><button id="min">—</button></div>
+        <div class="head"><span>KKTIX 三階段搶票 v4.2</span><button id="min">—</button></div>
         <div class="body" id="body">
           <div id="where"></div>
           <label>開賣時間 (設過去時間=立即執行)<input id="time" type="datetime-local" step="1"></label>
           <label>票種選擇<span class="row"><select id="ticket_sel"></select><button id="reload">↻</button></span><input id="ticket_custom" class="sub" placeholder="票種關鍵字，逗號分隔"></label>
           <label>購票序號 / 問答答案 (選填)<input id="presale_code" placeholder="無則留空"></label>
           <label>張數 (預設 4 張)<input id="qty" type="number" min="1" max="10" value="4"></label>
-          <label>同行者姓名 (第 2~4 張)<div class="grid3"><input id="n2" placeholder="第2張"><input id="n3" placeholder="第3張"><input id="n4" placeholder="第4張"></div></label>
           <label class="chk"><input id="f5" type="checkbox" checked> 到時間先 F5 重新整理</label>
           <label class="chk"><input id="auto_submit" type="checkbox" checked> 表單頁勾選同意後自動按確認/下一步</label>
           <div class="btns"><button id="start" class="pri">開始</button><button id="cancel">取消</button></div>
@@ -207,7 +185,7 @@
 
     const $ = (s) => qs(s, root);
     const say = (t) => { $('#status').textContent = t; };
-    const LOCK_IDS = ['#time', '#ticket_sel', '#ticket_custom', '#reload', '#presale_code', '#qty', '#n2', '#n3', '#n4', '#f5', '#start'];
+    const LOCK_IDS = ['#time', '#ticket_sel', '#ticket_custom', '#reload', '#presale_code', '#qty', '#f5', '#start'];
     const setBusy = (b) => LOCK_IDS.forEach((s) => { $(s).disabled = b; });
     const finish = () => {
       state(null);
@@ -215,7 +193,7 @@
       setBusy(false);
     };
 
-    const saved = Object.assign({ time: '', ticketMode: '__ANY__', ticketCustom: '', presaleCode: '', quantity: 4, companionNames: ['', '', ''], reload: true, autoFormSubmit: true }, cfg());
+    const saved = Object.assign({ time: '', ticketMode: '__ANY__', ticketCustom: '', presaleCode: '', quantity: 4, reload: true, autoFormSubmit: true }, cfg());
     const toggleSub = () => { $('#ticket_custom').style.display = $('#ticket_sel').value === '__CUSTOM__' ? 'block' : 'none'; };
 
     function refreshTickets() {
@@ -264,17 +242,15 @@
             }
           }
         } else if (stg === 3) {
-          const filled = fillNames(c);
-          if (filled) { say(`階段3：已自動填入 ${filled} 位同行者姓名...`); await sleep(200); continue; }
           const chk = findAgreeChk();
           if (chk && !chk.checked) { ensureAgree(); say('階段3：勾選同意條款...'); await sleep(AGREE_MS); continue; }
           if (chk && chk.checked) {
-            if (!$('#auto_submit').checked) { say('✅ 階段3：已完成填寫與勾選同意！請確認送出'); return finish(); }
+            if (!$('#auto_submit').checked) { say('✅ 階段3：已勾選同意！請慢慢填寫資料送出'); return finish(); }
             if (!s3Done) {
               const btn = findNextBtn();
               if (btn) {
                 s3Done = true; await sleep(150); btn.click(); setTimeout(clickModalOk, 200);
-                say('✅ 階段3：已完成填寫並點擊確認！'); return finish();
+                say('🎉 階段3：已確認保留票券！請慢慢填寫資料'); return finish();
               }
             }
           }
@@ -303,8 +279,7 @@
       $('#qty').value = quantity;
       return {
         time: $('#time').value, ticketMode: $('#ticket_sel').value || '__ANY__', ticketCustom: $('#ticket_custom').value.trim(),
-        presaleCode: $('#presale_code').value.trim(), quantity, companionNames: [$('#n2').value.trim(), $('#n3').value.trim(), $('#n4').value.trim()],
-        reload: $('#f5').checked, autoFormSubmit: $('#auto_submit').checked
+        presaleCode: $('#presale_code').value.trim(), quantity, reload: $('#f5').checked, autoFormSubmit: $('#auto_submit').checked
       };
     };
 
@@ -317,7 +292,6 @@
     $('#time').value = (running || armed) ? (saved.time || defaultTime()) : defaultTime();
     $('#ticket_custom').value = saved.ticketCustom; $('#presale_code').value = saved.presaleCode;
     $('#qty').value = saved.quantity; $('#f5').checked = saved.reload !== false; $('#auto_submit').checked = saved.autoFormSubmit !== false;
-    ['#n2', '#n3', '#n4'].forEach((s, i) => { $(s).value = (saved.companionNames || [])[i] || ''; });
     refreshTickets();
 
     $('#ticket_sel').onchange = toggleSub;
